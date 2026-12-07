@@ -6,7 +6,7 @@
   </picture>
 </p>
 
-Skillora is a LinkedIn-style professional network built as Spring Boot microservices. People sign up, publish posts, like posts and connect with each other, and Kafka events turn those actions into notifications.
+Skillora is a LinkedIn-style professional network built as Spring Boot microservices. People sign up, publish posts, like posts and connect with each other, and a new post raises a Kafka event that the notification service consumes.
 
 ![Java](https://img.shields.io/badge/Java-21-2D1B5E?logo=openjdk&logoColor=FACC15)
 ![Spring Boot](https://img.shields.io/badge/Spring_Boot-3.3_to_4.0-2D1B5E?logo=springboot&logoColor=FACC15)
@@ -37,7 +37,8 @@ flowchart LR
     PS -.->|OpenFeign| CS
     NS -.->|OpenFeign: first-degree connections| CS
 
-    PS -->|post-created-topic<br/>post-liked-topic| K{{"Kafka"}}
+    PS -->|post-created-topic| K{{"Kafka"}}
+    PS -->|"post-liked-event (nothing listens)"| K
     K --> NS
     CS -->|send-connection-request-topic<br/>accept-connection-request-topic| K
     K -->|user-created-topic| CS
@@ -77,8 +78,9 @@ The gateway checks the `Authorization: Bearer` token on the posts and connection
 
 | Topic | Published by | Consumed by |
 |---|---|---|
-| `post-created-topic` | posts-service | notification-service (notifies the creator's first-degree connections) |
-| `post-liked-topic` | posts-service | notification-service (notifies the post's creator) |
+| `post-created-topic` | posts-service | notification-service (meant to notify the creator's connections, see Known bugs) |
+| `post-liked-event` | posts-service, when a post is liked | nothing |
+| `post-liked-topic` | nothing (declared as a topic) | notification-service |
 | `send-connection-request-topic` | connections-service | not consumed yet |
 | `accept-connection-request-topic` | connections-service | not consumed yet |
 | `user-created-topic` | not published by any service in this repo yet | connections-service (creates the person node) |
@@ -89,9 +91,14 @@ The gateway checks the `Authorization: Bearer` token on the posts and connection
 |---|---|
 | Eureka discovery and gateway routing | Distributed tracing (Zipkin) and centralised logging (ELK) |
 | JWT sign-up, login and gateway check | Resilience4j circuit breakers |
-| Posts and likes with Kafka events | Config server |
+| Posts and likes, with a Kafka event for each | Config server |
 | Connections as a Neo4j graph | A Kafka publisher for `user-created-topic` and consumers for the connection events |
-| Notifications from post events | Role-based access, Redis caching, search, a frontend |
+| Notification storage and a consumer for new-post events | Role-based access, Redis caching, search, a frontend |
+
+## Known bugs
+
+- **Likes never notify anyone.** `PostLikeService` publishes to `post-liked-event`, while the notification service listens on `post-liked-topic`. The same event also sets `postId` to the liker's user id.
+- **Connections are always looked up for user 1.** `ConnectionsService.getFirstDegreeConnections` queries `1L` instead of the caller. The notification service also does not send the post creator's id with that request.
 
 ## Run it locally
 
